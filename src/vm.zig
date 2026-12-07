@@ -15,6 +15,7 @@ const ObjString = @import("object.zig").ObjString;
 const ObjFunction = @import("object.zig").ObjFunction;
 const ObjNativeFunction = @import("object.zig").ObjNativeFunc;
 const ObjClosure = @import("object.zig").ObjClosure;
+const ObjUpvalue = @import("object.zig").ObjUpvalue;
 const ObjectList = @import("object.zig").ObjectList;
 const StringTable = @import("string_table.zig").StringTable;
 const Table = @import("table.zig").Table;
@@ -129,6 +130,14 @@ pub const Vm = struct {
                     const slot = self.readByte();
                     frame.slots[slot] = self.peek(0);
                 },
+                .OP_GET_UPVALUE => {
+                    const slot = self.readByte();
+                    self.push(frame.closure.upvalues.ptr[slot].?.location.*);
+                },
+                .OP_SET_UPVALUE => {
+                    const slot = self.readByte();
+                    frame.closure.upvalues.ptr[slot].?.location.* = self.peek(0);
+                },
                 .OP_DEFINE_GLOBAL => {
                     const name_obj: *Obj = try self.readConstant().as(.Obj);
                     const name_str = try name_obj.as(ObjString);
@@ -152,6 +161,21 @@ pub const Vm = struct {
                     const arg_count = self.readByte();
                     try self.callValue(self.peek(arg_count), arg_count);
                     frame = &self.frames[self.fp - 1];
+                },
+                .OP_CLOSURE => {
+                    const obj: *Obj = try self.readConstant().as(.Obj);
+                    const func_obj = try obj.as(ObjFunction);
+                    const closure = try ObjClosure.init(self.alloc, func_obj);
+                    self.push(Value{ .Obj = &closure.obj });
+                    for (closure.upvalues) |*upvalue| {
+                        const is_local = self.readByte();
+                        const index = self.readByte();
+                        if (is_local != 0) {
+                            upvalue.* = try self.captureUpvalue(&frame.slots[index]);
+                        } else {
+                            upvalue.* = frame.closure.upvalues[index];
+                        }
+                    }
                 },
                 .OP_NEGATE => {
                     const val = try unpack(self.pop().as(.Number));
@@ -281,6 +305,11 @@ pub const Vm = struct {
         frame.closure = closure;
         frame.ip = 0;
         frame.slots = @ptrCast(&self.stack[self.sp - arg_count]);
+    }
+
+    fn captureUpvalue(self: Vm, local: *Value) !*ObjUpvalue {
+        const new_upvalue = ObjUpvalue.init(self.alloc, local);
+        return new_upvalue;
     }
 
     fn printStack(self: Vm) !void {

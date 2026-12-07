@@ -5,3 +5,8 @@ pub const Local = struct {
     depth: ?u8,
 };
 
+pub const Upvalue = struct {
+    index: u8,
+    is_local: bool,
+};
+

@@ -12,6 +12,7 @@ const ObjClosure = @import("object.zig").ObjClosure;
 const ObjectList = @import("object.zig").ObjectList;
 const StringTable = @import("string_table.zig").StringTable;
 const Local = @import("local.zig").Local;
+const Upvalue = @import("local.zig").Upvalue;
 
 const ENTRY_POINT = "";
 const MAX_LOCAL_COUNT = std.math.maxInt(u8);
@@ -30,6 +31,7 @@ pub const Parser = struct {
         JumpTooBig,
         TooManyParameters,
         TopLevelReturn,
+        TooManyClosureVariables,
     };
 
     pub const Diagnostic = struct {
@@ -41,6 +43,7 @@ pub const Parser = struct {
         enclosing: ?*Scope,
         locals: [MAX_LOCAL_COUNT]Local,
         local_count: u8,
+        upvalues: [std.math.maxInt(u8)]Upvalue,
         depth: u8,
         function: *ObjFunction,
         fun_type: ObjFunction.Type,
@@ -50,6 +53,7 @@ pub const Parser = struct {
                 .enclosing = enclosing,
                 .locals = undefined,
                 .local_count = 0,
+                .upvalues = undefined,
                 .depth = 0,
                 .function = fun,
                 .fun_type = fun_type,
@@ -576,6 +580,10 @@ pub const Parser = struct {
                 OpCode.OP_GET_LOCAL,
                 OpCode.OP_SET_LOCAL,
                 local_idx,
+            } else if (try self.resolveUpvalue(name)) |local_idx| .{
+                OpCode.OP_GET_UPVALUE,
+                OpCode.OP_SET_UPVALUE,
+                local_idx,
             } else .{
                 OpCode.OP_GET_GLOBAL,
                 OpCode.OP_SET_GLOBAL,
@@ -662,6 +670,40 @@ pub const Parser = struct {
             }
         }
         return null;
+    }
+
+    fn resolveUpvalue(self: *Parser, name: Token) !?u8 {
+        if (self.scope.enclosing) |_| {
+            const idx = try self.resolveLocal(name);
+
+            if (idx) |real_idx| {
+                return try self.addUpvalue(real_idx, true);
+            }
+        }
+
+        return null;
+    }
+
+    fn addUpvalue(self: *Parser, idx: u8, is_local: bool) !u8 {
+        const upvalue_count = self.scope.function.upvalue_count;
+
+        for (self.scope.upvalues, 0..) |upvalue, i| {
+            if (upvalue.index == idx and upvalue.is_local == is_local) {
+                return @intCast(i);
+            }
+        }
+
+        if (upvalue_count == std.math.maxInt(u8)) {
+            try self.reportErrorAtCurrent(.TooManyClosureVariables);
+            return 0;
+        }
+
+        self.scope.upvalues[upvalue_count].is_local = is_local;
+        self.scope.upvalues[upvalue_count].index = idx;
+        
+        const ret = self.scope.function.upvalue_count;
+        self.scope.function.upvalue_count += 1;
+        return ret;
     }
 
     fn markInitialized(self: *Parser) void {

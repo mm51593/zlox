@@ -15,6 +15,7 @@ pub const ObjType = enum {
     OBJ_FUNCTION,
     OBJ_NATIVE,
     OBJ_CLOSURE,
+    OBJ_UPVALUE,
 };
 
 pub const Obj = struct {
@@ -38,6 +39,7 @@ pub const Obj = struct {
             .OBJ_FUNCTION => (try self.as(ObjFunction)).print(),
             .OBJ_NATIVE => (try self.as(ObjNativeFunc)).print(),
             .OBJ_CLOSURE => (try self.as(ObjClosure)).print(),
+            .OBJ_UPVALUE => (try self.as(ObjUpvalue)).print(),
         }
     }
 
@@ -51,6 +53,7 @@ pub const Obj = struct {
             .OBJ_FUNCTION => a == b,
             .OBJ_NATIVE => a == b,
             .OBJ_CLOSURE => a == b,
+            .OBJ_UPVALUE => a == b,
         };
     }
 };
@@ -114,6 +117,7 @@ pub const ObjFunction = struct {
     pub const tag = ObjType.OBJ_FUNCTION;
     obj: Obj,
     arity: u8,
+    upvalue_count: u8,
     chunk: *Chunk,
     name: *ObjString,
 
@@ -127,6 +131,7 @@ pub const ObjFunction = struct {
         p.* = .{
             .obj = .{ .type = .OBJ_FUNCTION, .next = null },
             .arity = 0,
+            .upvalue_count = 0,
             .chunk = try Chunk.init(alloc),
             .name = name,
         };
@@ -171,23 +176,59 @@ pub const ObjClosure = struct {
     pub const tag = ObjType.OBJ_CLOSURE;
     obj: Obj,
     func: *ObjFunction,
+    upvalues: []?*ObjUpvalue,
+    upvalue_count: u8,
 
     pub fn init(alloc: Allocator, func: *ObjFunction) !*ObjClosure {
+        const upvalues = try alloc.alloc(?*ObjUpvalue, func.upvalue_count);
+        for (upvalues) |*upvalue| {
+            upvalue.* = null;
+        }
+
         const p = try alloc.create(ObjClosure);
         p.* = .{
             .obj = .{ .type = .OBJ_CLOSURE, .next = null },
             .func = func,
+            .upvalues = upvalues,
+            .upvalue_count = func.upvalue_count,
         };
         return p;
     }
 
     pub fn deinit(self: *ObjClosure, alloc: Allocator) void {
+        // ObjClosure does not have ownership of individual ObjUpvalues, so don't drop them here
+        // It does, however, have ownership of the array, so do drop it here
+        alloc.free(self.upvalues);
         // ObjClosure does not have ownership of ObjFunction, so don't drop it here
         alloc.destroy(self);
     }
 
     pub fn print(self: ObjClosure) void {
         self.func.print();
+    }
+};
+
+pub const ObjUpvalue = struct {
+    pub const tag = ObjType.OBJ_UPVALUE;
+    obj: Obj,
+    location: *Value,
+
+    pub fn init(alloc: Allocator, slot: *Value) !*ObjUpvalue {
+        const p = try alloc.create(ObjUpvalue);
+        p.* = .{
+            .obj = .{ .type = .OBJ_UPVALUE, .next = null },
+            .location = slot,
+        };
+        return p;
+    }
+
+    pub fn deinit(self: *ObjUpvalue, alloc: Allocator) void {
+        // ObjUpvalue does not have ownership of Value, so don't drop it here
+        alloc.destroy(self);
+    }
+
+    pub fn print(_: ObjUpvalue) void {
+        debug.print("upvalue", .{});
     }
 };
 
@@ -215,6 +256,10 @@ pub const ObjectList = struct {
                     o.deinit(alloc);
                 },
                 .OBJ_CLOSURE => {
+                    const o = try node.as(ObjClosure);
+                    o.deinit(alloc);
+                },
+                .OBJ_UPVALUE => {
                     const o = try node.as(ObjClosure);
                     o.deinit(alloc);
                 }
