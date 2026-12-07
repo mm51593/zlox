@@ -14,6 +14,7 @@ const Obj = @import("object.zig").Obj;
 const ObjString = @import("object.zig").ObjString;
 const ObjFunction = @import("object.zig").ObjFunction;
 const ObjNativeFunction = @import("object.zig").ObjNativeFunc;
+const ObjClosure = @import("object.zig").ObjClosure;
 const ObjectList = @import("object.zig").ObjectList;
 const StringTable = @import("string_table.zig").StringTable;
 const Table = @import("table.zig").Table;
@@ -23,6 +24,7 @@ pub const RuntimeError = error{
     BufferTooSmall,
     UndefinedVariable,
     NotCallable,
+    InvalidArgumentCount,
 };
 
 const FRAMES_MAX = 64;
@@ -59,7 +61,11 @@ pub const Vm = struct {
 
     pub fn interpret(self: *Vm, func: *ObjFunction) !void {
         self.push(Value{ .Obj = &func.obj });
-        self.call(func, 0);
+        const initialClosure = try ObjClosure.init(self.alloc, func);
+        self.objects.insert(&initialClosure.obj);
+        _ = self.pop();
+        self.push(Value{ .Obj = &initialClosure.obj });
+        try self.call(initialClosure, 0);
 
         try self.run();
     }
@@ -245,12 +251,12 @@ pub const Vm = struct {
         };
 
         switch (obj.type) {
-            .OBJ_FUNCTION => {
-                const func = obj.as(ObjFunction) catch {
+            .OBJ_CLOSURE => {
+                const closure = obj.as(ObjClosure) catch {
                     unreachable;
                 };
 
-                self.call(func, arg_count);
+                try self.call(closure, arg_count);
             },
             .OBJ_NATIVE => {
                 const obj_native = obj.as(ObjNativeFunction) catch {
@@ -265,11 +271,14 @@ pub const Vm = struct {
         }
     }
 
-    fn call(self: *Vm, func: *ObjFunction, arg_count: u8) void {
+    fn call(self: *Vm, closure: *ObjClosure, arg_count: u8) !void {
+        if (arg_count != closure.func.arity) {
+            return RuntimeError.InvalidArgumentCount;
+        }
         var frame = &self.frames[self.fp];
         self.fp += 1;
 
-        frame.function = func;
+        frame.closure = closure;
         frame.ip = 0;
         frame.slots = @ptrCast(&self.stack[self.sp - arg_count]);
     }
@@ -367,22 +376,22 @@ pub const Vm = struct {
 };
 
 pub const CallFrame = struct {
-    function: *ObjFunction,
+    closure: *ObjClosure,
     ip: usize,
     slots: [*]Value,
 
     pub fn getCurrentToken(self: CallFrame) *Token {
-        const tokens = self.function.chunk.tokens.items;
+        const tokens = self.closure.func.chunk.tokens.items;
         const idx = self.ip;
         return &tokens[idx];
     }
 
     pub fn getConstants(self: CallFrame) []Value {
-        return self.function.chunk.constants.values.items;
+        return self.closure.func.chunk.constants.values.items;
     }
 
     pub fn getByteCode(self: *CallFrame) []BYTE {
-        return self.function.chunk.code.items;
+        return self.closure.func.chunk.code.items;
     }
 };
 

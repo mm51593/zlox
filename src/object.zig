@@ -14,6 +14,7 @@ pub const ObjType = enum {
     OBJ_STRING,
     OBJ_FUNCTION,
     OBJ_NATIVE,
+    OBJ_CLOSURE,
 };
 
 pub const Obj = struct {
@@ -36,6 +37,7 @@ pub const Obj = struct {
             .OBJ_STRING => (try self.as(ObjString)).print(),
             .OBJ_FUNCTION => (try self.as(ObjFunction)).print(),
             .OBJ_NATIVE => (try self.as(ObjNativeFunc)).print(),
+            .OBJ_CLOSURE => (try self.as(ObjClosure)).print(),
         }
     }
 
@@ -48,6 +50,7 @@ pub const Obj = struct {
             .OBJ_STRING => ObjString.cmp(try a.as(ObjString), try b.as(ObjString)) == .eq,
             .OBJ_FUNCTION => a == b,
             .OBJ_NATIVE => a == b,
+            .OBJ_CLOSURE => a == b,
         };
     }
 };
@@ -164,6 +167,30 @@ pub const ObjNativeFunc = struct {
     }
 };
 
+pub const ObjClosure = struct {
+    pub const tag = ObjType.OBJ_CLOSURE;
+    obj: Obj,
+    func: *ObjFunction,
+
+    pub fn init(alloc: Allocator, func: *ObjFunction) !*ObjClosure {
+        const p = try alloc.create(ObjClosure);
+        p.* = .{
+            .obj = .{ .type = .OBJ_CLOSURE, .next = null },
+            .func = func,
+        };
+        return p;
+    }
+
+    pub fn deinit(self: *ObjClosure, alloc: Allocator) void {
+        // ObjClosure does not have ownership of ObjFunction, so don't drop it here
+        alloc.destroy(self);
+    }
+
+    pub fn print(self: ObjClosure) void {
+        self.func.print();
+    }
+};
+
 pub const ObjectList = struct {
     head: ?*Obj,
 
@@ -185,6 +212,10 @@ pub const ObjectList = struct {
                 },
                 .OBJ_NATIVE => {
                     const o = try node.as(ObjNativeFunc);
+                    o.deinit(alloc);
+                },
+                .OBJ_CLOSURE => {
+                    const o = try node.as(ObjClosure);
                     o.deinit(alloc);
                 }
             }

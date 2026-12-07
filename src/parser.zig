@@ -8,6 +8,7 @@ const Token = @import("token.zig").Token;
 const Value = @import("value.zig").Value;
 const ObjFunction = @import("object.zig").ObjFunction;
 const ObjString = @import("object.zig").ObjString;
+const ObjClosure = @import("object.zig").ObjClosure;
 const ObjectList = @import("object.zig").ObjectList;
 const StringTable = @import("string_table.zig").StringTable;
 const Local = @import("local.zig").Local;
@@ -255,8 +256,10 @@ pub const Parser = struct {
         self.markInitialized();
 
         const func = try self.getFunction(.Function);
+        const closure = try ObjClosure.init(self.alloc, func);
+        self.obj_list.insert(&closure.obj);
 
-        try self.emitConstant(Value{ .Obj = &func.obj });
+        try self.emitConstant(Value{ .Obj = &closure.obj });
 
         try self.defineVariable(global);
     }
